@@ -1,0 +1,68 @@
+import crypto from "node:crypto";
+import { chromium } from "playwright";
+import { scanAltegioCalendar } from "./altegio.js";
+
+const workerUrl = requiredEnv("WORKER_URL").replace(/\/$/, "");
+const scannerSecret = requiredEnv("SCANNER_SECRET");
+const headers = { Authorization: `Bearer ${scannerSecret}`, "Content-Type": "application/json" };
+
+const monitorResponse = await fetch(`${workerUrl}/internal/monitors`, { headers });
+if (!monitorResponse.ok) {
+  throw new Error(`Не удалось получить слежения: HTTP ${monitorResponse.status}`);
+}
+const payload = await monitorResponse.json();
+const monitors = Array.isArray(payload.monitors) ? payload.monitors : [];
+
+if (monitors.length === 0) {
+  console.log("Активных слежений нет.");
+  process.exit(0);
+}
+
+const browser = await chromium.launch({ headless: true });
+const scanCache = new Map();
+const results = [];
+
+try {
+  for (const monitor of monitors) {
+    const cacheKey = `${monitor.booking_url}|${monitor.status}|${monitor.cutoff_slot ?? ""}`;
+    let result = scanCache.get(cacheKey);
+    if (!result) {
+      const page = await browser.newPage({ locale: "ru-RU", timezoneId: "Europe/Belgrade" });
+      try {
+        const slots = await scanAltegioCalendar(page, monitor);
+        result = { slots };
+      } catch (error) {
+        result = { error: compactError(error) };
+      } finally {
+        await page.close();
+      }
+      scanCache.set(cacheKey, result);
+    }
+    results.push({ monitor_id: monitor.id, ...result });
+  }
+} finally {
+  await browser.close();
+}
+
+const reportResponse = await fetch(`${workerUrl}/internal/results`, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ run_id: crypto.randomUUID(), results }),
+});
+if (!reportResponse.ok) {
+  throw new Error(`Не удалось передать результаты: HTTP ${reportResponse.status} ${await reportResponse.text()}`);
+}
+
+const report = await reportResponse.json();
+console.log(`Проверено слежений: ${report.processed?.length ?? 0}; уникальных сканов: ${scanCache.size}.`);
+
+function requiredEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Не задана переменная ${name}`);
+  return value;
+}
+
+function compactError(error) {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.replace(/\s+/g, " ").slice(0, 500);
+}
