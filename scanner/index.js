@@ -32,6 +32,7 @@ try {
         const slots = await scanAltegioCalendar(page, monitor);
         result = { slots };
       } catch (error) {
+        console.warn(`Ошибка календаря Altegio: ${describeScanError(error)}.`);
         result = { error: compactError(error) };
       } finally {
         await page.close();
@@ -73,4 +74,17 @@ function requiredEnv(name) {
 function compactError(error) {
   const text = error instanceof Error ? error.message : String(error);
   return text.replace(/\s+/g, " ").slice(0, 500);
+}
+
+function describeScanError(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (message.startsWith("page.goto:")) {
+    const networkCode = message.match(/\bnet::(ERR_[A-Z0-9_]+)\b/)?.[1];
+    return networkCode ? `не загрузилась страница (${networkCode})` : "не загрузилась страница записи";
+  }
+  if (message.startsWith("page.waitForSelector:")) return "элементы календаря не появились";
+  if (message.startsWith("page.waitForFunction:")) return "виджет не подтвердил выбор даты";
+  if (message.includes("времена не загрузились")) return "время записи на доступную дату не отобразилось";
+  if (message.includes("определить открытый месяц")) return "не удалось определить месяц календаря";
+  return "сбой при чтении виджета";
 }
