@@ -54,7 +54,15 @@ if (!reportResponse.ok) {
 }
 
 const report = await reportResponse.json();
-console.log(`Проверено слежений: ${report.processed?.length ?? 0}; уникальных сканов: ${scanCache.size}.`);
+const failedCalendars = [...scanCache.values()].filter((result) => result.error).length;
+const successfulCalendars = scanCache.size - failedCalendars;
+console.log(
+  `Worker обработал слежений: ${report.processed?.length ?? 0}. ` +
+    `Календари Altegio: успешно ${successfulCalendars}, с ошибкой ${failedCalendars}.`,
+);
+if (failedCalendars > 0) {
+  process.exitCode = 1;
+}
 
 function requiredEnv(name) {
   const value = process.env[name]?.trim();
